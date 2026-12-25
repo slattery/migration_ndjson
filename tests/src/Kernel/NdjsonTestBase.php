@@ -23,17 +23,11 @@ abstract class NdjsonTestBase extends KernelTestBase implements MigrateMessageIn
   protected static $modules = [
     'system',
     'user',
+    'entity_test',
     'migrate',
     'migrate_plus',
     'migration_ndjson',
   ];
-
-  /**
-   * The migrations in these tests write to configuration without a schema.
-   *
-   * @var bool
-   */
-  protected $strictConfigSchema = FALSE;
 
   /**
    * Collects what the module logs.
@@ -57,6 +51,7 @@ abstract class NdjsonTestBase extends KernelTestBase implements MigrateMessageIn
    */
   protected function setUp(): void {
     parent::setUp();
+    $this->installEntitySchema('entity_test');
     $this->logger = new BufferingLogger();
     $this->container->get('logger.factory')->get('migration_ndjson')->addLogger($this->logger);
     $this->directory = sys_get_temp_dir() . '/' . $this->randomMachineName(16);
@@ -135,33 +130,28 @@ abstract class NdjsonTestBase extends KernelTestBase implements MigrateMessageIn
   }
 
   /**
-   * Runs a migration.
+   * Runs a migration that creates test entities.
    *
    * @return array
-   *   The result, a MigrationInterface::RESULT_* constant, and the source IDs
-   *   that were imported.
+   *   The result, a MigrationInterface::RESULT_* constant, and the IDs of the
+   *   entities that exist afterwards.
    */
   protected function import(string $parser, array $urls, array $settings = []): array {
     $migration = $this->container->get('plugin.manager.migration')->createStubMigration([
       'id' => 'ndjson_test',
       'source' => $this->source($parser, $urls, $settings),
-      'process' => ['value' => 'id'],
-      'destination' => [
-        'plugin' => 'config',
-        'config_name' => 'migration_ndjson_test.result',
-      ],
+      'process' => ['id' => 'id'],
+      'destination' => ['plugin' => 'entity:entity_test'],
     ]);
     $this->assertInstanceOf(MigrationInterface::class, $migration);
     $result = (new MigrateExecutable($migration, $this))->import();
 
-    $id_map = $migration->getIdMap();
-    $ids = [];
-    // This creates the map table, if the migration stopped before that.
-    $id_map->getDatabase();
-    for ($id_map->rewind(); $id_map->valid(); $id_map->next()) {
-      $ids[] = (int) $id_map->currentSource()['id'];
-    }
-    return [$result, $ids];
+    $ids = $this->container->get('entity_type.manager')->getStorage('entity_test')
+      ->getQuery()
+      ->accessCheck(FALSE)
+      ->sort('id')
+      ->execute();
+    return [$result, array_map('intval', array_values($ids))];
   }
 
   /**

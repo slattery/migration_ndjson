@@ -84,7 +84,7 @@ class ParserTest extends NdjsonTestBase {
   #[TestWith(['ndjson'])]
   #[TestWith(['ndjson_stream'])]
   public function testBlankLines(string $parser): void {
-    $url = $this->writeFile('blank.ndjson', "\n{\"id\": 1}\r\n\n {\"id\": 2} \n{}\nnull\n\n{\"id\": 3}");
+    $url = $this->writeFile('blank.ndjson', "\n{\"id\": 1}\r\n\r\n  \n {\"id\": 2} \n{}\nnull\n\n{\"id\": 3}");
     $this->assertSame([['id' => 1], ['id' => 2], ['id' => 3]], $this->readRows($parser, [$url]));
     $this->assertSame([], $this->loggedMessages());
   }
@@ -110,15 +110,51 @@ class ParserTest extends NdjsonTestBase {
   #[TestWith(['ndjson'])]
   #[TestWith(['ndjson_stream'])]
   public function testPermissiveMode(string $parser): void {
+    $url = $this->fixture('invalid.ndjson');
     $this->assertSame(
       [MigrationInterface::RESULT_COMPLETED, [1, 3]],
-      $this->import($parser, [$this->fixture('invalid.ndjson')], ['strict_mode' => FALSE]),
+      $this->import($parser, [$url], ['strict_mode' => FALSE]),
     );
     $this->assertSame([], $this->messages);
+    $this->assertSame(["Skipped malformed NDJSON at line 2 in $url: Syntax error"], $this->loggedMessages());
+  }
+
+  /**
+   * Tests that a line that isn't an object counts as malformed.
+   *
+   * The rest of the file used to be ignored, or there was a PHP error.
+   */
+  #[TestWith(['ndjson', ''])]
+  #[TestWith(['ndjson', '/data'])]
+  #[TestWith(['ndjson_stream', ''])]
+  #[TestWith(['ndjson_stream', '/data'])]
+  public function testLineWithoutObject(string $parser, string $selector): void {
+    $url = $selector === ''
+      ? $this->writeFile('number.ndjson', "{\"id\": 1}\n5\n{\"id\": 3}\n")
+      : $this->writeFile('number.ndjson', "{\"data\": {\"id\": 1}}\n5\n{\"data\": {\"id\": 3}}\n{\"data\": \"text\"}\n");
+    $this->assertSame(
+      [['id' => 1], ['id' => 3]],
+      $this->readRows($parser, [$url], ['item_selector' => $selector, 'strict_mode' => FALSE]),
+    );
     $logged = $this->loggedMessages();
-    $this->assertCount(1, $logged);
-    $this->assertStringStartsWith('Skipped malformed NDJSON at line 2 in ', $logged[0]);
-    $this->assertStringEndsWith(': Syntax error', $logged[0]);
+    $this->assertSame("Skipped malformed NDJSON at line 2 in $url: Not a JSON object", $logged[0]);
+    $this->assertCount($selector === '' ? 1 : 2, $logged);
+
+    [$result] = $this->import($parser, [$url], ['item_selector' => $selector]);
+    $this->assertSame(MigrationInterface::RESULT_FAILED, $result);
+    $this->assertStringContainsString("Malformed NDJSON at line 2 in $url: Not a JSON object", $this->messages[0]);
+  }
+
+  /**
+   * Tests that messages name the right file if there are several.
+   */
+  #[TestWith(['ndjson'])]
+  #[TestWith(['ndjson_stream'])]
+  public function testMessageNamesFile(string $parser): void {
+    $urls = [$this->fixture('valid.ndjson'), $this->fixture('invalid.ndjson')];
+    $this->import($parser, $urls);
+    $this->assertCount(1, $this->messages);
+    $this->assertStringContainsString("Malformed NDJSON at line 2 in $urls[1]: Syntax error", $this->messages[0]);
   }
 
 }
