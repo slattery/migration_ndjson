@@ -1,0 +1,23 @@
+---
+label: 'Importing NDJSON files with a migration'
+top_level: true
+---
+<h2>{% trans %}Goal{% endtrans %}</h2>
+<p>{% trans %}Import records from a newline-delimited JSON (NDJSON) file, in which each line is a JSON object.{% endtrans %}</p>
+<h2>{% trans %}Choosing a parser{% endtrans %}</h2>
+<dl>
+  <dt><code>ndjson</code></dt>
+  <dd>{% trans %}Reads files and web addresses. It checks the whole source before it imports anything, and keeps it in memory.{% endtrans %}</dd>
+  <dt><code>ndjson_stream</code></dt>
+  <dd>{% trans %}Reads local files only, one line at a time. Use it for files that are too large for the memory of the server.{% endtrans %}</dd>
+</dl>
+<h2>{% trans %}Steps{% endtrans %}</h2>
+<ol>
+  <li>{% trans %}In the <code>source</code> section of the migration, set <code>plugin</code> to <code>url</code> and <code>data_parser_plugin</code> to one of the parsers.{% endtrans %}</li>
+  <li>{% trans %}List the files under <code>urls</code>, and describe the <code>fields</code> and <code>ids</code> of the records.{% endtrans %}</li>
+  <li>{% trans %}If the data is inside a property of each line, enter its path as the <code>item_selector</code>, for example <code>/data</code>.{% endtrans %}</li>
+  <li>{% trans %}Run the migration.{% endtrans %}</li>
+</ol>
+<h2>{% trans %}Malformed lines{% endtrans %}</h2>
+<p>{% trans %}A line that is not a JSON object stops the migration with an error. To skip such lines and log a warning instead, set <code>strict_mode</code> to <code>false</code>.{% endtrans %}</p>
+<p>{% trans %}The README file of the module has examples and more details.{% endtrans %}</p>

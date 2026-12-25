@@ -1,26 +1,27 @@
-# Example 1: Basic NDJSON File Import
-# This example demonstrates the simplest usage of the NDJSON parser.
-# Each line in the NDJSON file is treated as a complete item.
-
+# Example 1: import a file, with one article per line.
+#
+# {"id": 1, "name": "First Record"}
 id: example_ndjson_basic
-label: 'Basic NDJSON Import Example'
+label: 'NDJSON example: basic'
 source:
   plugin: url
   data_fetcher_plugin: file
   data_parser_plugin: ndjson
   urls:
     - 'file:///path/to/data.ndjson'
-  # Item selector: defaults to / (root), meaning each line is a complete item
-  # No strict_mode specified, defaults to true (fail on first malformed line)
+  fields:
+    - name: id
+      label: 'Record ID'
+      selector: id
+    - name: name
+      label: 'Name'
+      selector: name
+  ids:
+    id:
+      type: integer
 
 process:
-  # Simple field mapping - adjust these to match your content type
-  nid:
-    plugin: skip_on_empty
-    source: id
-    method: process
   title: name
-  body: description
 
 destination:
   plugin: entity:node

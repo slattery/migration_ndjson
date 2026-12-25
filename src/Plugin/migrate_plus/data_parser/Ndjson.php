@@ -4,185 +4,134 @@ declare(strict_types=1);
 
 namespace Drupal\migration_ndjson\Plugin\migrate_plus\data_parser;
 
+use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\migrate\MigrateException;
+use Drupal\migrate_plus\Attribute\DataParser;
 use Drupal\migrate_plus\Plugin\migrate_plus\data_parser\Json;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
- * Provides NDJSON data parser plugin.
+ * Reads newline-delimited JSON (NDJSON) from any data fetcher.
  *
- * Parses newline-delimited JSON (NDJSON) data efficiently using streaming.
- * Each line in the NDJSON file must be a complete, valid JSON object.
- *
- * @DataParser(
- *   id = "ndjson",
- *   title = @Translation("NDJSON")
- * )
+ * Each line must be a complete JSON object. All records of a source are read
+ * and checked before the first one is imported.
  */
+#[DataParser(
+  id: 'ndjson',
+  title: new TranslatableMarkup('NDJSON')
+)]
 class Ndjson extends Json {
 
   /**
-   * Current line number being processed.
-   *
-   * @var int
+   * The module's log channel.
    */
-  protected int $currentLineNumber = 0;
-
-  /**
-   * Whether to fail on malformed JSON (strict mode).
-   *
-   * @var bool
-   */
-  protected bool $strictMode = TRUE;
+  protected LoggerInterface $logger;
 
   /**
    * {@inheritdoc}
    */
-  public function __construct(
-    array $configuration,
-    string $plugin_id,
-    array $plugin_definition,
-    $dataFetcherPluginManager
-  ) {
-    parent::__construct($configuration, $plugin_id, $plugin_definition, $dataFetcherPluginManager);
-    $this->strictMode = $configuration['strict_mode'] ?? TRUE;
+  public static function create(ContainerInterface $container, array $configuration, $plugin_id, $plugin_definition): self {
+    $parser = parent::create($container, $configuration, $plugin_id, $plugin_definition);
+    assert($parser instanceof self);
+    $parser->logger = $container->get('logger.factory')->get('migration_ndjson');
+    return $parser;
   }
 
   /**
    * {@inheritdoc}
    */
   protected function openSourceUrl(string $url): bool {
-    // Use the parent's data fetcher to get the raw NDJSON content.
     $response = $this->getDataFetcherPlugin()->getResponseContent($url);
-
-    if (empty($response)) {
+    // Migrate Plus does not look for a next page after an empty one.
+    if ($response === '') {
       return FALSE;
     }
 
-    // Process the NDJSON response line-by-line.
-    $items = $this->parseNdjson($response, $this->itemSelector);
-
-    if (is_null($items) || !is_array($items)) {
-      return FALSE;
+    $records = [];
+    foreach (explode("\n", $response) as $index => $line) {
+      $record = $this->parseLine($line, $index + 1, $url);
+      if ($record !== NULL) {
+        $records[] = $record;
+      }
     }
-
-    $this->iterator = new \ArrayIterator($items);
-    $this->currentUrl = $url;
+    $this->iterator = new \ArrayIterator($records);
     return TRUE;
   }
 
   /**
-   * Parse NDJSON content and return array of items.
+   * Reads the record on one line.
    *
-   * @param string $response
-   *   Raw NDJSON response content.
-   * @param string|int $item_selector
-   *   Item selector for nested data extraction.
+   * @param string $line
+   *   The line.
+   * @param int $line_number
+   *   The line number, for messages.
+   * @param string $url
+   *   The address of the source, for messages.
    *
-   * @return array
-   *   Array of parsed items.
+   * @return array|null
+   *   The record, or the part of it that the item selector points to. NULL if
+   *   there is none, or if the line is malformed and strict mode is off.
    *
-   * @throws \Exception
-   *   If strict mode is enabled and malformed JSON is encountered.
+   * @throws \Drupal\migrate\MigrateException
+   *   If the line is malformed and strict mode is on.
    */
-  protected function parseNdjson(
-    string $response,
-    string|int $item_selector = ''
-  ): array {
-    $items = [];
-    $this->currentLineNumber = 0;
-
-    // Split by newlines and process each line as a separate JSON object.
-    $lines = explode("\n", $response);
-
-    foreach ($lines as $line) {
-      $this->currentLineNumber++;
-
-      // Skip empty lines.
-      $line = trim($line);
-      if (empty($line)) {
-        continue;
-      }
-
-      try {
-        // Try UTF-8 decoding if JSON decode fails (similar to parent Json parser).
-        $decoded = json_decode($line, TRUE, flags: JSON_THROW_ON_ERROR);
-
-        // Apply item selector if provided (for nested data extraction).
-        if (!empty($item_selector)) {
-          $decoded = $this->selectItem($decoded, (string) $item_selector);
-        }
-
-        if (!empty($decoded)) {
-          $items[] = $decoded;
-        }
-      }
-      catch (\JsonException $e) {
-        $error_msg = sprintf(
-          'Malformed NDJSON at line %d in %s: %s',
-          $this->currentLineNumber,
-          $this->currentUrl ?? '(unknown)',
-          $e->getMessage()
-        );
-
-        if ($this->strictMode) {
-          throw new \Exception($error_msg, 0, $e);
-        }
-        else {
-          \Drupal::logger('migration_ndjson')->warning(
-            'Skipped malformed NDJSON at line @line in @url: @error',
-            [
-              '@line' => $this->currentLineNumber,
-              '@url' => $this->currentUrl ?? '(unknown)',
-              '@error' => $e->getMessage(),
-            ]
-          );
-        }
-      }
+  protected function parseLine(string $line, int $line_number, string $url): ?array {
+    $line = trim($line, " \n\r\t\v\0");
+    if ($line === '') {
+      return NULL;
     }
 
-    return $items;
+    try {
+      $item = $this->selectItem(json_decode($line, TRUE, flags: JSON_THROW_ON_ERROR), (string) $this->itemSelector);
+      if (empty($item)) {
+        return NULL;
+      }
+      // Migrate Plus stops reading the source at a record that isn't an array.
+      if (!is_array($item)) {
+        throw new \JsonException('Not a JSON object');
+      }
+      return $item;
+    }
+    catch (\JsonException $e) {
+      if ($this->configuration['strict_mode'] ?? TRUE) {
+        throw new MigrateException(sprintf('Malformed NDJSON at line %d in %s: %s', $line_number, $url, $e->getMessage()), 0, $e);
+      }
+      $this->logger->warning('Skipped malformed NDJSON at line @line in @url: @error', [
+        '@line' => $line_number,
+        '@url' => $url,
+        '@error' => $e->getMessage(),
+      ]);
+      return NULL;
+    }
   }
 
   /**
-   * Extract an item from the data using JSONPath-style selector.
+   * Returns the part of a record that a selector points to.
    *
-   * Supports simple paths like:
-   * - "/" (root, entire object)
-   * - "/data" (top-level key)
-   * - "/data/results" (nested keys)
-   *
-   * @param array $data
-   *   The decoded JSON data.
+   * @param mixed $data
+   *   The decoded JSON of one line.
    * @param string $selector
-   *   The JSONPath-style selector.
+   *   Property names separated by slashes, such as "/data/results". The whole
+   *   record is returned if it is empty or "/".
    *
    * @return mixed
-   *   The selected item, or NULL if not found.
+   *   The selected item, or NULL if there is none.
    */
-  protected function selectItem(array $data, string $selector) {
-    // Root selector returns the entire object.
-    if ($selector === '/' || $selector === '') {
-      return $data;
-    }
-
-    // Remove leading/trailing slashes for processing.
+  protected function selectItem(mixed $data, string $selector): mixed {
+    // A record that isn't an object is malformed, whatever the selector is.
     $selector = trim($selector, '/');
-
-    if (empty($selector)) {
+    if (empty($selector) || !is_array($data)) {
       return $data;
     }
 
-    // Split the selector by '/' and navigate through the nested data.
-    $parts = explode('/', $selector);
-    $current = $data;
-
-    foreach ($parts as $part) {
-      if (!is_array($current) || !isset($current[$part])) {
+    foreach (explode('/', $selector) as $part) {
+      if (!is_array($data) || !isset($data[$part])) {
         return NULL;
       }
-      $current = $current[$part];
+      $data = $data[$part];
     }
-
-    return $current;
+    return $data;
   }
 
 }

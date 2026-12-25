@@ -1,26 +1,27 @@
-# Example 2: NDJSON with Permissive Error Handling
-# This example shows how to use strict_mode: false to skip malformed lines
-# instead of failing the entire migration.
-
+# Example 2: skip malformed lines, and log a warning for each.
 id: example_ndjson_permissive
-label: 'NDJSON Import with Error Tolerance'
+label: 'NDJSON example: skip malformed lines'
 source:
   plugin: url
   data_fetcher_plugin: file
   data_parser_plugin: ndjson
   urls:
-    - 'file:///path/to/possibly/dirty/data.ndjson'
-  # strict_mode: false = skip malformed lines with warnings logged
-  # strict_mode: true = fail on first error (default)
+    - 'file:///path/to/data.ndjson'
+  # Without this, a malformed line stops the migration.
   strict_mode: false
+  fields:
+    - name: id
+      label: 'Record ID'
+      selector: id
+    - name: name
+      label: 'Name'
+      selector: name
+  ids:
+    id:
+      type: integer
 
 process:
-  nid:
-    plugin: skip_on_empty
-    source: id
-    method: process
   title: name
-  body: description
 
 destination:
   plugin: entity:node
