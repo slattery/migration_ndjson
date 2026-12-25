@@ -1,19 +1,12 @@
 {
   "name": "slattery/migration_ndjson",
+  "description": "Data parsers for Migrate Plus that read newline-delimited JSON (NDJSON).",
   "type": "drupal-custom-module",
-  "description": "NDJSON data parser plugin for Migrate Plus",
+  "license": "GPL-2.0-or-later",
   "require": {
-    "php": ">=8.1",
-    "drupal/core": "^10 || ^11",
-    "drupal/migrate_plus": "^6.0",
+    "php": ">=8.3",
+    "drupal/core": "^11.5",
+    "drupal/migrate_plus": "^6.0.11",
     "sunaoka/ndjson": "^1.0"
-  },
-  "require-dev": {
-    "drupal/core-dev": "^10 || ^11"
-  },
-  "autoload": {
-    "psr-4": {
-      "Drupal\\migration_ndjson\\": "src/"
-    }
   }
 }
